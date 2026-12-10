@@ -1,8 +1,54 @@
+import warnings
+from collections import UserList
+
 import joblib
 import pandas as pd
 import streamlit as st
+from sklearn.exceptions import InconsistentVersionWarning
 
-saved = joblib.load("purchase_model.joblib")
+
+def _install_remainder_compat():
+    """Restore the sklearn class used by pickles created with sklearn <= 1.6."""
+    import sklearn.compose._column_transformer as ct
+
+    if hasattr(ct, "_RemainderColsList"):
+        return
+
+    class _RemainderColsList(UserList):
+        """Stand-in for the class removed in newer scikit-learn versions."""
+
+        def __init__(
+            self,
+            columns,
+            *,
+            future_dtype=None,
+            warning_was_emitted=False,
+            warning_enabled=True,
+        ):
+            super().__init__(columns)
+            self.future_dtype = future_dtype
+            self.warning_was_emitted = warning_was_emitted
+            self.warning_enabled = warning_enabled
+
+    ct._RemainderColsList = _RemainderColsList
+
+
+def load_saved(path):
+    try:
+        return joblib.load(path)
+    except AttributeError as exc:
+        if "_RemainderColsList" not in str(exc):
+            raise
+        _install_remainder_compat()
+        return joblib.load(path)
+
+
+# The bundled model was pickled with scikit-learn 1.6.1. Loading it with a
+# newer version works, but emits one InconsistentVersionWarning per estimator.
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", InconsistentVersionWarning)
+    saved = load_saved("purchase_model.joblib")
+
 model, defaults = saved["model"], saved["defaults"]
 
 st.title("Customer Purchase Prediction System")
